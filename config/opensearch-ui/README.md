@@ -5,7 +5,7 @@ Saved objects for the streaming index `pds-o11y-cloudfront-streaming-index-*`:
 | File | Contents |
 |---|---|
 | `build_export.py` | Generator (Python stdlib only). Source of truth for the panels. |
-| `export.ndjson` | Generated output: 1 index pattern, 27 visualizations, 2 dashboards. |
+| `export.ndjson` | Generated output: 1 index pattern, 40 visualizations, 2 dashboards. |
 
 Object IDs are derived from fixed keys, so importing again with `overwrite=true` updates the
 objects in place. Dashboard titles start with `[Realtime]` so they group together in the
@@ -26,6 +26,17 @@ dashboard list.
 | Edge result type over time | Share of `x-edge-result-type`; the `Hit` share is the cache hit ratio |
 | Status codes, Edge response result type, Top edge locations | Breakdowns, with p95 TTFB per edge location |
 | Top paths with 5xx / 4xx | `cs-uri-stem` and status for failing requests |
+| Egress over time by edge result | Stacked GB served; the `Miss` share is origin load |
+| Requests over time by client IP | Top 10 IPs stacked; one dominant IP is a single-source scraper |
+| Unique client IPs and ASNs over time | Rising IPs with flat ASNs points to one provider's network |
+| Requests over time by country (%) | A new country taking a large share is a swarm signal |
+| Likely automated requests over time | Missing user agent, scripted or bot user agent, no `Accept-Encoding` |
+| Top clients, Top ASNs | Requests, unique paths, GB, ASN, and country per client |
+| User agents by unique IPs | One user agent across many IPs is a distributed swarm |
+| Most requested paths, Paths by data served | Re-download loops and the largest egress objects |
+| CloudFront errors by detail | `x-edge-detailed-result-type` other than Hit, Miss, RefreshHit, OriginShieldHit |
+| Blocked or throttled (403/429) over time | Protection firing |
+| Time taken percentiles | p50, p95, p99 of request-to-last-byte |
 
 **[Realtime] CloudFront Data Usage** (last 7 days)
 
@@ -44,6 +55,12 @@ dashboard list.
 
 Notes:
 
+- The bot, ASN, `time-taken`, and detailed-result panels need the 22-field log layout
+  (`time-taken`, `x-edge-detailed-result-type`, `cs-accept-encoding`, `cs-headers-count`, `asn`).
+  They stay empty for records ingested before that layout was deployed.
+- The "automated requests" panel matches user agents with KQL wildcards on the analyzed `text`
+  field (case-insensitive tokens). It is a heuristic: legitimate crawlers match `*bot*`, and
+  a bot that sends a browser user agent does not match.
 - Unique IP counts use the `cardinality` aggregation and are approximate.
 - `mission` keeps the case from the URL or `prefix` parameter, so one mission can show up
   under two spellings (for example `THEMIS` and `themis`).
@@ -61,12 +78,53 @@ The panels assume the index's default dynamic mapping: string fields are `text` 
 `.keyword` subfield. Check this in OpenSearch UI **Dev Tools**:
 
 ```http
-GET pds-o11y-cloudfront-streaming-index-*/_mapping/field/mission*,sc-bytes,is_download,@timestamp
+GET pds-o11y-cloudfront-streaming-index-*/_mapping/field/mission*,sc-bytes,asn,time-taken,is_download,@timestamp
 ```
 
-Expect: `mission.keyword` of type `keyword`, `sc-bytes` of type `long`, `is_download` of type
-`boolean`, and `@timestamp` of type `date`. If an index template maps the strings as plain
+Expect: `mission.keyword` of type `keyword`, `sc-bytes` and `asn` of type `long`, `time-taken`
+of type `float`, `is_download` of type `boolean`, and `@timestamp` of type `date`. If an index template maps the strings as plain
 `keyword` instead, regenerate with `--keyword-suffix ""`.
+
+## Alerting monitors
+
+`monitors/*.json` are OpenSearch Alerting query-level monitors that run every 5 minutes
+against the streaming index:
+
+| File | Fires when (severity) |
+|---|---|
+| `ingest-stalled.json` | No records in 15 minutes (1) |
+| `server-error-rate.json` | 5xx is over 5% of at least 200 requests in 5 minutes (2) |
+| `single-client-flood.json` | One IP makes over 3000 requests in 5 minutes (2) |
+| `egress-spike.json` | Over 50 GB served in 5 minutes (2) |
+| `asn-dominance.json` | One ASN sends over 60% of at least 2000 requests in 5 minutes (3) |
+| `ttfb-p95-high.json` | p95 time to first byte over 2 s with at least 100 requests (3) |
+| `blocked-or-throttled.json` | Over 500 requests answered 403 or 429 in 5 minutes (3) |
+
+The thresholds are starting values, not measured baselines. Tune them against the dashboards
+after a week of traffic. `asn-dominance.json` and the `asn` field need the 22-field log layout.
+
+The monitors have no actions, so a trigger creates an alert in **Alerting** in OpenSearch UI
+but sends nothing. To notify someone, create a channel under **Notifications** (Slack or a
+custom webhook need only a URL; SNS or email need AWS setup), then add an entry to a
+trigger's `actions` array that references the channel ID.
+
+Create a monitor in OpenSearch UI **Dev Tools** on the domain's data source by pasting a
+file's contents as the body:
+
+```http
+POST _plugins/_alerting/monitors
+```
+
+`POST` always creates a new monitor, so to change one, find its ID and replace it:
+
+```http
+GET _plugins/_alerting/monitors/_search
+{"query": {"match_phrase": {"monitor.name": "5xx rate high"}}}
+
+PUT _plugins/_alerting/monitors/<monitor-id>
+```
+
+Expect: `"_id"` in the response and the monitor listed under **Alerting** > **Monitors**.
 
 ## Regenerate
 
@@ -136,7 +194,7 @@ with SigV4 (service `opensearch`). The calling role must be a workspace collabor
      | jq '{success, successCount, errors}'
    ```
 
-   Expect: `"success": true` and `"successCount": 30`. OpenSearch UI appends the data source
+   Expect: `"success": true` and `"successCount": 43`. OpenSearch UI appends the data source
    title to each imported title (for example
    `[Realtime] CloudFront Delivery Health_<domain-name>`). The IDs stay the same, so a
    later import with `overwrite=true` updates these objects.

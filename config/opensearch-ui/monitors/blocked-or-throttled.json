@@ -1,0 +1,33 @@
+{
+  "name": "[Realtime] CloudFront - 403/429 spike",
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "enabled": true,
+  "schedule": {"period": {"interval": 5, "unit": "MINUTES"}},
+  "inputs": [{
+    "search": {
+      "indices": ["pds-o11y-cloudfront-streaming-index-*"],
+      "query": {
+        "size": 0,
+        "track_total_hits": true,
+        "query": {"bool": {"filter": [
+          {"range": {"@timestamp": {"gte": "{{period_end}}||-5m", "lte": "{{period_end}}", "format": "epoch_millis"}}},
+          {"terms": {"sc-status": [403, 429]}}
+        ]}}
+      }
+    }
+  }],
+  "triggers": [{
+    "query_level_trigger": {
+      "name": "More than 500 requests answered 403 or 429 in 5 minutes",
+      "severity": "3",
+      "condition": {
+        "script": {
+          "lang": "painless",
+          "source": "return ctx.results[0].hits.total.value > 500;"
+        }
+      },
+      "actions": []
+    }
+  }]
+}

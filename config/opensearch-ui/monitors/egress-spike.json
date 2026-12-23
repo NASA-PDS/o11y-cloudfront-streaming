@@ -1,0 +1,32 @@
+{
+  "name": "[Realtime] CloudFront - egress spike",
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "enabled": true,
+  "schedule": {"period": {"interval": 5, "unit": "MINUTES"}},
+  "inputs": [{
+    "search": {
+      "indices": ["pds-o11y-cloudfront-streaming-index-*"],
+      "query": {
+        "size": 0,
+        "query": {"bool": {"filter": [
+          {"range": {"@timestamp": {"gte": "{{period_end}}||-5m", "lte": "{{period_end}}", "format": "epoch_millis"}}}
+        ]}},
+        "aggs": {"egress_bytes": {"sum": {"field": "sc-bytes"}}}
+      }
+    }
+  }],
+  "triggers": [{
+    "query_level_trigger": {
+      "name": "More than 50 GB served in 5 minutes",
+      "severity": "2",
+      "condition": {
+        "script": {
+          "lang": "painless",
+          "source": "return ctx.results[0].aggregations.egress_bytes.value > 50000000000.0;"
+        }
+      },
+      "actions": []
+    }
+  }]
+}

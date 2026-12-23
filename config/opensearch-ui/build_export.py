@@ -214,6 +214,23 @@ def controls(title, fields):
     }
 
 
+def cardinality_paths():
+    return metric("cardinality", kw("cs-uri-stem"), "Unique paths", "3")
+
+
+def stack_rows(rows):
+    """rows: list of rows of (visualization_object, w, h). Returns (vis, x, y, w, h)."""
+    layout = []
+    y = 0
+    for row in rows:
+        x = 0
+        for vis, w, h in row:
+            layout.append((vis, x, y, w, h))
+            x += w
+        y += max(h for _, _, h in row)
+    return layout
+
+
 def dashboard(title, id_key, description, layout, time_from, refresh_ms):
     """layout: list of (visualization_object, x, y, w, h). Grid is 48 wide.
 
@@ -350,19 +367,146 @@ def delivery_health():
          terms("sc-status", "3", "bucket", size=3, label="Status")],
         TABLE_PARAMS, query=q_4xx)
 
-    layout = [
-        (traffic, 0, 0, 24, 8), (errors_5xx, 24, 0, 8, 8),
-        (errors_4xx, 32, 0, 8, 8), (ttfb_p95, 40, 0, 8, 8),
-        (by_outcome, 0, 8, 24, 15), (outcome_mix, 24, 8, 24, 15),
-        (ttfb, 0, 23, 24, 15), (cache, 24, 23, 24, 15),
-        (status_table, 0, 38, 16, 16), (edge_result, 16, 38, 16, 16),
-        (edge_locations, 32, 38, 16, 16),
-        (paths_5xx, 0, 54, 24, 18), (paths_4xx, 24, 54, 24, 18),
+    # ---- Traffic sources, bots, and egress. KQL on the analyzed `text` UA field
+    # matches case-insensitively on tokens; wildcards catch e.g. "googlebot".
+    q_no_ua = f"not {kw('cs-user-agent')}:*"
+    q_scripted_ua = ("cs-user-agent:(python* or curl* or wget* or scrapy* or aiohttp* "
+                     "or okhttp* or httpx* or libwww* or *bot* or *crawl* or *spider* "
+                     "or go-http-client*)")
+    q_no_encoding = f"not {kw('cs-accept-encoding')}:*"
+    q_blocked = "sc-status:(403 or 429)"
+    q_cf_detail = (f'not {kw("x-edge-detailed-result-type")}:'
+                   '("Hit" or "Miss" or "RefreshHit" or "OriginShieldHit")')
+
+    def filter_split(agg_id, filters):
+        return {"id": agg_id, "enabled": True, "type": "filters", "schema": "group",
+                "params": {"filters": [{"input": {"query": q, "language": "kuery"},
+                                        "label": label} for label, q in filters]}}
+
+    egress = visualization(
+        "Streaming - Egress over time by edge result (GB)", "area",
+        [gb_sum("Egress (GB)", "1"), date_histogram(),
+         terms(kw("x-edge-result-type"), "3", "group", size=6, other=True)],
+        xy_params("area", [("1", "Egress (GB)", "area")], "GB", mode="stacked"),
+        description="Bytes served per interval. Miss egress is origin load; a swarm on "
+                    "uncached or unique URLs shows up as a Miss spike.")
+    by_client = visualization(
+        "Streaming - Requests over time by client IP (top 10)", "histogram",
+        [count(), date_histogram(),
+         terms(kw("c-ip"), "3", "group", size=10, other=True)],
+        xy_params("histogram", [("1", "Requests", "histogram")], "Requests", mode="stacked"),
+        description="One client dominating the stack is a single-source scraper.")
+    unique_clients = visualization(
+        "Streaming - Unique client IPs and ASNs over time", "line",
+        [metric("cardinality", kw("c-ip"), "Unique IPs", "1"), date_histogram(),
+         metric("cardinality", "asn", "Unique ASNs", "3")],
+        xy_params("line", [("1", "Unique IPs", "line"), ("3", "Unique ASNs", "line")],
+                  "Unique (approx.)"),
+        description="A distributed swarm raises unique IPs sharply while unique ASNs "
+                    "stay low (one provider's address space).")
+    country_share = visualization(
+        "Streaming - Requests over time by country (%)", "area",
+        [count(), date_histogram(),
+         terms(kw("c-country"), "3", "group", size=8, other=True)],
+        xy_params("area", [("1", "Requests", "area")], "Share of requests",
+                  mode="stacked", percentage=True),
+        description="A new country suddenly taking a large share is a swarm signal.")
+    automated = visualization(
+        "Streaming - Likely automated requests over time", "histogram",
+        [count(), date_histogram(),
+         filter_split("3", [("Missing or empty user agent", q_no_ua),
+                            ("Scripted or bot user agent", q_scripted_ua),
+                            ("No Accept-Encoding header", q_no_encoding)])],
+        xy_params("histogram", [("1", "Requests", "histogram")], "Requests", mode="stacked"),
+        description="Overlapping categories: a request can count in more than one. "
+                    "Browsers send a user agent and Accept-Encoding; curl and wget omit "
+                    "Accept-Encoding by default.")
+
+    top_clients = visualization(
+        "Streaming - Top clients by requests", "table",
+        [count(),
+         terms(kw("c-ip"), "2", "bucket", size=20, label="Client IP"),
+         cardinality_paths(), gb_sum("Data served (GB)", "4"),
+         terms("asn", "5", "bucket", size=1, label="ASN"),
+         terms(kw("c-country"), "6", "bucket", size=1, label="Country")],
+        TABLE_PARAMS,
+        description="Scrapers show high unique paths, often with many errors. Narrow the "
+                    "time range to the incident window.")
+    top_asns = visualization(
+        "Streaming - Top ASNs", "table",
+        [count(),
+         terms("asn", "2", "bucket", size=20, label="ASN"),
+         metric("cardinality", kw("c-ip"), "Unique IPs", "3"),
+         gb_sum("Data served (GB)", "4")],
+        TABLE_PARAMS,
+        description="Hosting and cloud provider ASNs with many IPs and little browser "
+                    "traffic indicate a bot network.")
+    ua_by_ips = visualization(
+        "Streaming - User agents by unique IPs", "table",
+        [count(),
+         terms(kw("cs-user-agent"), "2", "bucket", size=20, order_by="3",
+               label="User agent"),
+         metric("cardinality", kw("c-ip"), "Unique IPs", "3"),
+         gb_sum("Data served (GB)", "4")],
+        TABLE_PARAMS,
+        description="One user agent spread over many IPs is a distributed swarm.")
+    top_paths = visualization(
+        "Streaming - Most requested paths", "table",
+        [count(),
+         terms(kw("cs-uri-stem"), "2", "bucket", size=20, label="Path"),
+         metric("cardinality", kw("c-ip"), "Unique IPs", "3"),
+         gb_sum("Data served (GB)", "4")],
+        TABLE_PARAMS,
+        description="Many requests from few IPs is a re-download loop.")
+    top_egress = visualization(
+        "Streaming - Paths by data served", "table",
+        [gb_sum("Data served (GB)", "1"),
+         terms(kw("cs-uri-stem"), "2", "bucket", size=20, order_by="1", label="Path"),
+         count("Requests", agg_id="3"),
+         metric("cardinality", kw("c-ip"), "Unique IPs", "4")],
+        TABLE_PARAMS)
+    cf_detail = visualization(
+        "Streaming - CloudFront errors by detail", "table",
+        [count(),
+         terms(kw("x-edge-detailed-result-type"), "2", "bucket", size=15,
+               label="Detailed result")],
+        TABLE_PARAMS, query=q_cf_detail,
+        description="Anything other than Hit, Miss, RefreshHit, OriginShieldHit: client "
+                    "aborts, geo blocks, origin errors, and CloudFront internal errors.")
+    blocked = visualization(
+        "Streaming - Blocked or throttled (403/429) over time", "histogram",
+        [count(), date_histogram(),
+         terms("sc-status", "3", "group", size=2)],
+        xy_params("histogram", [("1", "Requests", "histogram")], "Requests", mode="stacked"),
+        query=q_blocked)
+    time_taken = visualization(
+        "Streaming - Time taken percentiles (s)", "line",
+        [metric("percentiles", "time-taken", "Time taken (s)", "1",
+                percents=[50, 95, 99]),
+         date_histogram()],
+        xy_params("line", [("1", "Time taken (s)", "line")], "Seconds"),
+        description="Time from request to last byte written. Rising p95 with flat TTFB "
+                    "means large or slow downloads, not a slow origin.")
+
+    rows = [
+        [(traffic, 24, 8), (errors_5xx, 8, 8), (errors_4xx, 8, 8), (ttfb_p95, 8, 8)],
+        [(egress, 24, 15), (by_client, 24, 15)],
+        [(unique_clients, 16, 15), (country_share, 16, 15), (automated, 16, 15)],
+        [(top_clients, 24, 18), (top_asns, 24, 18)],
+        [(ua_by_ips, 24, 18), (top_paths, 24, 18)],
+        [(top_egress, 24, 18), (cf_detail, 24, 18)],
+        [(blocked, 24, 15), (time_taken, 24, 15)],
+        [(by_outcome, 24, 15), (outcome_mix, 24, 15)],
+        [(ttfb, 24, 15), (cache, 24, 15)],
+        [(status_table, 16, 16), (edge_result, 16, 16), (edge_locations, 16, 16)],
+        [(paths_5xx, 24, 18), (paths_4xx, 24, 18)],
     ]
+    layout = stack_rows(rows)
     dash = dashboard(
         "[Realtime] CloudFront Delivery Health", "CloudFront Streaming - Delivery Health",
         "Real-time CloudFront delivery health for PDS /data paths: traffic, errors, "
-        "latency, and cache behavior.",
+        "latency, cache behavior, and bot and egress signals. Narrow the time range to "
+        "an incident window to make the top-client tables meaningful.",
         layout, "now-24h", 60000)
     return [v for v, *_ in layout] + [dash]
 

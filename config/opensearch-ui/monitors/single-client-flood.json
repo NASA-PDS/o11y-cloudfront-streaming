@@ -1,0 +1,32 @@
+{
+  "name": "[Realtime] CloudFront - single client flood",
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "enabled": true,
+  "schedule": {"period": {"interval": 5, "unit": "MINUTES"}},
+  "inputs": [{
+    "search": {
+      "indices": ["pds-o11y-cloudfront-streaming-index-*"],
+      "query": {
+        "size": 0,
+        "query": {"bool": {"filter": [
+          {"range": {"@timestamp": {"gte": "{{period_end}}||-5m", "lte": "{{period_end}}", "format": "epoch_millis"}}}
+        ]}},
+        "aggs": {"top_ips": {"terms": {"field": "c-ip.keyword", "size": 3}}}
+      }
+    }
+  }],
+  "triggers": [{
+    "query_level_trigger": {
+      "name": "One IP made more than 3000 requests in 5 minutes (10 per second)",
+      "severity": "2",
+      "condition": {
+        "script": {
+          "lang": "painless",
+          "source": "def b = ctx.results[0].aggregations.top_ips.buckets; return b.length > 0 && b[0].doc_count > 3000;"
+        }
+      },
+      "actions": []
+    }
+  }]
+}

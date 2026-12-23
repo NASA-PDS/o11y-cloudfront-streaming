@@ -7,9 +7,37 @@ from pathlib import PurePosixPath
 from urllib.parse import parse_qs, unquote, urlsplit
 
 
-# Must exactly match the fields and ordering configured in the
-# CloudFront real-time log configuration.
+# Must exactly match the fields configured in the CloudFront real-time log
+# configuration, in CloudFront's fixed delivery order (not the order they are
+# listed in the configuration).
 FIELDS = [
+    "timestamp",
+    "c-ip",
+    "time-to-first-byte",
+    "sc-status",
+    "sc-bytes",
+    "cs-method",
+    "cs-protocol",
+    "cs-host",
+    "cs-uri-stem",
+    "x-edge-location",
+    "x-edge-request-id",
+    "time-taken",
+    "cs-user-agent",
+    "cs-referer",
+    "cs-uri-query",
+    "x-edge-response-result-type",
+    "x-edge-result-type",
+    "x-edge-detailed-result-type",
+    "c-country",
+    "cs-accept-encoding",
+    "cs-headers-count",
+    "asn",
+]
+
+# Earlier field set. Records are matched to a layout by field count, so the
+# CloudFront configuration and this function can be deployed in either order.
+PREVIOUS_FIELDS = [
     "timestamp",
     "c-ip",
     "time-to-first-byte",
@@ -29,15 +57,20 @@ FIELDS = [
     "c-country",
 ]
 
+FIELD_LAYOUTS = {len(layout): layout for layout in (FIELDS, PREVIOUS_FIELDS)}
+
 
 INTEGER_FIELDS = {
     "sc-status",
     "sc-bytes",
+    "cs-headers-count",
+    "asn",
 }
 
 FLOAT_FIELDS = {
     "timestamp",
     "time-to-first-byte",
+    "time-taken",
 }
 
 
@@ -171,15 +204,18 @@ def parse_cloudfront_record(decoded_text):
     """Parse one tab-delimited CloudFront real-time log record."""
     values = decoded_text.split("\t")
 
-    if len(values) != len(FIELDS):
+    layout = FIELD_LAYOUTS.get(len(values))
+
+    if layout is None:
+        expected = ", ".join(str(count) for count in sorted(FIELD_LAYOUTS))
         raise ValueError(
-            f"Expected {len(FIELDS)} fields but received "
+            f"Expected {expected} fields but received "
             f"{len(values)} fields"
         )
 
     return {
         field: convert_value(field, value)
-        for field, value in zip(FIELDS, values)
+        for field, value in zip(layout, values)
     }
 
 
