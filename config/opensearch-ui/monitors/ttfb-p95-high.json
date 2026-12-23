@@ -1,0 +1,33 @@
+{
+  "name": "[Realtime] CloudFront - time to first byte p95 high",
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "enabled": true,
+  "schedule": {"period": {"interval": 5, "unit": "MINUTES"}},
+  "inputs": [{
+    "search": {
+      "indices": ["pds-o11y-cloudfront-streaming-index-*"],
+      "query": {
+        "size": 0,
+        "track_total_hits": true,
+        "query": {"bool": {"filter": [
+          {"range": {"@timestamp": {"gte": "{{period_end}}||-5m", "lte": "{{period_end}}", "format": "epoch_millis"}}}
+        ]}},
+        "aggs": {"ttfb": {"percentiles": {"field": "time-to-first-byte", "percents": [95]}}}
+      }
+    }
+  }],
+  "triggers": [{
+    "query_level_trigger": {
+      "name": "p95 time to first byte above 2 seconds with at least 100 requests",
+      "severity": "3",
+      "condition": {
+        "script": {
+          "lang": "painless",
+          "source": "if (ctx.results[0].hits.total.value < 100) { return false; } def v = ctx.results[0].aggregations.ttfb.values['95.0']; return v != null && !Double.isNaN(v) && v > 2.0;"
+        }
+      },
+      "actions": []
+    }
+  }]
+}

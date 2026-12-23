@@ -1,0 +1,33 @@
+{
+  "name": "[Realtime] CloudFront - one ASN dominates traffic",
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "enabled": true,
+  "schedule": {"period": {"interval": 5, "unit": "MINUTES"}},
+  "inputs": [{
+    "search": {
+      "indices": ["pds-o11y-cloudfront-streaming-index-*"],
+      "query": {
+        "size": 0,
+        "track_total_hits": true,
+        "query": {"bool": {"filter": [
+          {"range": {"@timestamp": {"gte": "{{period_end}}||-5m", "lte": "{{period_end}}", "format": "epoch_millis"}}}
+        ]}},
+        "aggs": {"top_asn": {"terms": {"field": "asn", "size": 1}}}
+      }
+    }
+  }],
+  "triggers": [{
+    "query_level_trigger": {
+      "name": "One ASN sent over 60% of at least 2000 requests in 5 minutes",
+      "severity": "3",
+      "condition": {
+        "script": {
+          "lang": "painless",
+          "source": "def total = ctx.results[0].hits.total.value; def b = ctx.results[0].aggregations.top_asn.buckets; return total >= 2000 && b.length > 0 && b[0].doc_count > 0.6 * total;"
+        }
+      },
+      "actions": []
+    }
+  }]
+}

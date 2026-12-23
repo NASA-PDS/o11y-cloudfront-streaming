@@ -1,0 +1,32 @@
+{
+  "name": "[Realtime] CloudFront - no log records arriving",
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "enabled": true,
+  "schedule": {"period": {"interval": 5, "unit": "MINUTES"}},
+  "inputs": [{
+    "search": {
+      "indices": ["pds-o11y-cloudfront-streaming-index-*"],
+      "query": {
+        "size": 0,
+        "track_total_hits": true,
+        "query": {"bool": {"filter": [
+          {"range": {"@timestamp": {"gte": "{{period_end}}||-15m", "lte": "{{period_end}}", "format": "epoch_millis"}}}
+        ]}}
+      }
+    }
+  }],
+  "triggers": [{
+    "query_level_trigger": {
+      "name": "No records in the last 15 minutes",
+      "severity": "1",
+      "condition": {
+        "script": {
+          "lang": "painless",
+          "source": "return ctx.results[0].hits.total.value == 0;"
+        }
+      },
+      "actions": []
+    }
+  }]
+}
