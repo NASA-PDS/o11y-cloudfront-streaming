@@ -145,8 +145,8 @@ objects**), choose **Import**, select `export.ndjson`, choose **Check for existi
 
 The import script is `opensearch-ui-import` from
 [o11y-cloudfront-batch](https://github.com/NASA-PDS/o11y-cloudfront-batch/blob/main/config/opensearch-ui/README.md#import-with-the-script),
-which also documents its options and errors. It reads the application endpoint from AWS, finds
-the data source in the workspace, signs each request with SigV4, shows the target, and asks
+which also documents its options and errors. It finds the data source in the
+workspace, signs each request with SigV4, shows the target, and asks
 before it imports. The calling role must be a workspace collaborator with **Read and write**
 or **Admin**.
 
@@ -160,15 +160,15 @@ or **Admin**.
    aws sso login --profile "${PROFILE_NAME}"
    ```
 
-2. Show the target without importing. Copy the workspace ID from the browser URL of the
-   workspace, which looks like `https://<app-host>/w/<workspace-id>/app/...`:
+2. Show the target without importing. Open the workspace in the browser, whose URL looks
+   like `https://<app-host>/w/<workspace-id>/app/...`, and copy the host and the workspace ID:
 
    ```bash
-   APP_NAME="<application_name from the venue's opensearch-ui/terragrunt.hcl>"
-   WORKSPACE_ID="<workspace-id>"
+   APP_HOST="<app-host>"            # host from the browser URL
+   WORKSPACE_ID="<workspace-id>"    # the part after /w/ in the browser URL
    REPO_DIR="<path-to-this-checkout>"
 
-   opensearch-ui-import --profile "${PROFILE_NAME}" --application-name "${APP_NAME}" \
+   opensearch-ui-import --profile "${PROFILE_NAME}" --endpoint "${APP_HOST}" \
      --workspace-id "${WORKSPACE_ID}" --export-file "${REPO_DIR}/config/opensearch-ui/export.ndjson" \
      --dry-run
    ```
@@ -179,7 +179,7 @@ or **Admin**.
 3. Import. Run the same command without `--dry-run`, and answer `y` at the prompt:
 
    ```bash
-   opensearch-ui-import --profile "${PROFILE_NAME}" --application-name "${APP_NAME}" \
+   opensearch-ui-import --profile "${PROFILE_NAME}" --endpoint "${APP_HOST}" \
      --workspace-id "${WORKSPACE_ID}" --export-file "${REPO_DIR}/config/opensearch-ui/export.ndjson"
    ```
 
