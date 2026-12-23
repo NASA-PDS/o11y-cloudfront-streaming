@@ -26,12 +26,12 @@ dashboard list.
 | Edge result type over time | Share of `x-edge-result-type`; the `Hit` share is the cache hit ratio |
 | Status codes, Edge response result type, Top edge locations | Breakdowns, with p95 TTFB per edge location |
 | Top paths with 5xx / 4xx | `cs-uri-stem` and status for failing requests |
-| Egress over time by edge result | Stacked GB served; the `Miss` share is origin load |
+| Egress over time by edge result | Stacked data served; the `Miss` share is origin load |
 | Requests over time by client IP | Top 10 IPs stacked; one dominant IP is a single-source scraper |
 | Unique client IPs and ASNs over time | Rising IPs with flat ASNs points to one provider's network |
 | Requests over time by country (%) | A new country taking a large share is a swarm signal |
 | Likely automated requests over time | Missing user agent, scripted or bot user agent, no `Accept-Encoding` |
-| Top clients, Top ASNs | Requests, unique paths, GB, ASN, and country per client |
+| Top clients, Top ASNs | Requests, unique paths, data served, ASN, and country per client |
 | User agents by unique IPs | One user agent across many IPs is a distributed swarm |
 | Most requested paths, Paths by data served | Re-download loops and the largest egress objects |
 | CloudFront errors by detail | `x-edge-detailed-result-type` other than Hit, Miss, RefreshHit, OriginShieldHit |
@@ -69,8 +69,8 @@ Notes:
   left out of the "Top" tables.
 - The index pattern formats `sc-bytes` as bytes and `time-to-first-byte` as a number with
   three decimal places (`0.000`); the value is in seconds, but no unit is shown.
-- Data volume panels sum `sc-bytes` in GB (1 GB = 10^9 bytes) with a value script on the sum
-  aggregation, so no scripted field is needed.
+- Data volume panels sum `sc-bytes`. The index pattern formats the sum as bytes, so each value
+  shows its own unit (KB, MB, GB, or TB).
 
 ## Field mapping prerequisite
 

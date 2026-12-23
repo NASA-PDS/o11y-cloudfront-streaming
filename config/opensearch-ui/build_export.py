@@ -74,10 +74,9 @@ def metric(agg_type, field, label, agg_id, **extra):
             "params": params}
 
 
-def gb_sum(label, agg_id):
-    """Sum of sc-bytes in GB: a value script on the summed field, so no scripted field is needed."""
-    return metric("sum", "sc-bytes", label, agg_id,
-                  json=json.dumps({"script": {"source": "_value / 1000000000.0"}}))
+def bytes_sum(label, agg_id):
+    """Sum of sc-bytes. The index pattern formats sc-bytes as bytes, so the unit scales on display."""
+    return metric("sum", "sc-bytes", label, agg_id)
 
 
 def terms(field, agg_id, schema, size=10, order_by="1", other=False, label=None):
@@ -294,7 +293,7 @@ def delivery_health():
     traffic = visualization(
         "Streaming - Traffic summary", "metric",
         [count("Requests"),
-         gb_sum("Data served (GB)","2"),
+         bytes_sum("Data served","2"),
          metric("cardinality", kw("c-ip"), "Unique client IPs (approx.)", "3")],
         METRIC_PARAMS)
     errors_5xx = visualization(
@@ -384,10 +383,10 @@ def delivery_health():
                                         "label": label} for label, q in filters]}}
 
     egress = visualization(
-        "Streaming - Egress over time by edge result (GB)", "area",
-        [gb_sum("Egress (GB)", "1"), date_histogram(),
+        "Streaming - Egress over time by edge result", "area",
+        [bytes_sum("Egress", "1"), date_histogram(),
          terms(kw("x-edge-result-type"), "3", "group", size=6, other=True)],
-        xy_params("area", [("1", "Egress (GB)", "area")], "GB", mode="stacked"),
+        xy_params("area", [("1", "Egress", "area")], "Egress", mode="stacked"),
         description="Bytes served per interval. Miss egress is origin load; a swarm on "
                     "uncached or unique URLs shows up as a Miss spike.")
     by_client = visualization(
@@ -426,7 +425,7 @@ def delivery_health():
         "Streaming - Top clients by requests", "table",
         [count(),
          terms(kw("c-ip"), "2", "bucket", size=20, label="Client IP"),
-         cardinality_paths(), gb_sum("Data served (GB)", "4"),
+         cardinality_paths(), bytes_sum("Data served", "4"),
          terms("asn", "5", "bucket", size=1, label="ASN"),
          terms(kw("c-country"), "6", "bucket", size=1, label="Country")],
         TABLE_PARAMS,
@@ -437,7 +436,7 @@ def delivery_health():
         [count(),
          terms("asn", "2", "bucket", size=20, label="ASN"),
          metric("cardinality", kw("c-ip"), "Unique IPs", "3"),
-         gb_sum("Data served (GB)", "4")],
+         bytes_sum("Data served", "4")],
         TABLE_PARAMS,
         description="Hosting and cloud provider ASNs with many IPs and little browser "
                     "traffic indicate a bot network.")
@@ -447,7 +446,7 @@ def delivery_health():
          terms(kw("cs-user-agent"), "2", "bucket", size=20, order_by="3",
                label="User agent"),
          metric("cardinality", kw("c-ip"), "Unique IPs", "3"),
-         gb_sum("Data served (GB)", "4")],
+         bytes_sum("Data served", "4")],
         TABLE_PARAMS,
         description="One user agent spread over many IPs is a distributed swarm.")
     top_paths = visualization(
@@ -455,12 +454,12 @@ def delivery_health():
         [count(),
          terms(kw("cs-uri-stem"), "2", "bucket", size=20, label="Path"),
          metric("cardinality", kw("c-ip"), "Unique IPs", "3"),
-         gb_sum("Data served (GB)", "4")],
+         bytes_sum("Data served", "4")],
         TABLE_PARAMS,
         description="Many requests from few IPs is a re-download loop.")
     top_egress = visualization(
         "Streaming - Paths by data served", "table",
-        [gb_sum("Data served (GB)", "1"),
+        [bytes_sum("Data served", "1"),
          terms(kw("cs-uri-stem"), "2", "bucket", size=20, order_by="1", label="Path"),
          count("Requests", agg_id="3"),
          metric("cardinality", kw("c-ip"), "Unique IPs", "4")],
@@ -514,7 +513,7 @@ def delivery_health():
 def data_usage():
     q_dl = "is_download:true"
     q_dir = f'{kw("request_type")}:"directory_listing"'
-    bytes_dl = "Data downloaded (GB)"
+    bytes_dl = "Data downloaded"
 
     filters = controls("Streaming - Usage filters", [
         (kw("data_area"), "Data area"),
@@ -526,7 +525,7 @@ def data_usage():
     downloads_kpi = visualization(
         "Streaming - Download summary", "metric",
         [count("Downloads"),
-         gb_sum(bytes_dl,"2"),
+         bytes_sum(bytes_dl,"2"),
          metric("cardinality", kw("c-ip"), "Unique downloaders (approx.)", "3")],
         METRIC_PARAMS, query=q_dl,
         description="Downloads are successful GET responses with bytes for data, "
@@ -537,7 +536,7 @@ def data_usage():
 
     volume = visualization(
         "Streaming - Data downloaded over time by data area", "histogram",
-        [gb_sum(bytes_dl,"1"), date_histogram(),
+        [bytes_sum(bytes_dl,"1"), date_histogram(),
          terms(kw("data_area"), "3", "group", size=8, other=True)],
         xy_params("histogram", [("1", bytes_dl, "histogram")], bytes_dl, mode="stacked"),
         query=q_dl)
@@ -548,14 +547,14 @@ def data_usage():
 
     missions = visualization(
         "Streaming - Top missions by data downloaded", "horizontal_bar",
-        [gb_sum(bytes_dl,"1"),
+        [bytes_sum(bytes_dl,"1"),
          terms(kw("mission"), "2", "segment", size=15)],
         hbar_params(bytes_dl), query=q_dl)
     collections = visualization(
         "Streaming - Top collections", "table",
         [count("Downloads"),
          terms(kw("collection"), "2", "bucket", size=25, label="Collection"),
-         gb_sum(bytes_dl,"3"),
+         bytes_sum(bytes_dl,"3"),
          metric("cardinality", kw("c-ip"), "Unique IPs", "4")],
         TABLE_PARAMS, query=q_dl)
 
@@ -563,13 +562,13 @@ def data_usage():
         "Streaming - Downloads by file type", "table",
         [count("Downloads"),
          terms(kw("file_extension"), "2", "bucket", size=20, label="Extension"),
-         gb_sum(bytes_dl,"3")],
+         bytes_sum(bytes_dl,"3")],
         TABLE_PARAMS, query=q_dl)
     countries = visualization(
         "Streaming - Top countries", "table",
         [count("Downloads"),
          terms(kw("c-country"), "2", "bucket", size=20, label="Country"),
-         gb_sum(bytes_dl,"3"),
+         bytes_sum(bytes_dl,"3"),
          metric("cardinality", kw("c-ip"), "Unique IPs", "4")],
         TABLE_PARAMS, query=q_dl)
     referrers = visualization(
@@ -582,7 +581,7 @@ def data_usage():
         "Streaming - Top downloaded files", "table",
         [count("Downloads"),
          terms(kw("cs-uri-stem"), "2", "bucket", size=25, label="Path"),
-         gb_sum(bytes_dl,"3"),
+         bytes_sum(bytes_dl,"3"),
          metric("cardinality", kw("c-ip"), "Unique IPs", "4")],
         TABLE_PARAMS, query=q_dl)
     directories = visualization(
@@ -596,11 +595,11 @@ def data_usage():
         "Streaming - Top user agents", "table",
         [count("Requests"),
          terms(kw("cs-user-agent"), "2", "bucket", size=20, label="User agent"),
-         gb_sum("Data served (GB)","3")],
+         bytes_sum("Data served","3")],
         TABLE_PARAMS)
     clients = visualization(
         "Streaming - Top clients by data downloaded", "table",
-        [gb_sum(bytes_dl,"1"),
+        [bytes_sum(bytes_dl,"1"),
          terms(kw("c-ip"), "2", "bucket", size=20, label="Client IP"),
          count("Downloads", agg_id="3"),
          terms(kw("c-country"), "4", "bucket", size=1, label="Country")],
