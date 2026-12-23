@@ -141,74 +141,61 @@ In the target workspace, open **Assets** (or **Dashboards management** > **Saved
 objects**), choose **Import**, select `export.ndjson`, choose **Check for existing assets** >
 **Automatically overwrite conflicts**, and select the data source named after the domain.
 
-## Import with the API
+## Import with the script
 
-The OpenSearch UI application exposes the Saved Objects API under each workspace, signed
-with SigV4 (service `opensearch`). The calling role must be a workspace collaborator with
-**Read and write** or **Admin**. Requires curl 7.76 or later and `jq`.
+The import script is `opensearch-ui-import` from
+[o11y-cloudfront-batch](https://github.com/NASA-PDS/o11y-cloudfront-batch/blob/main/config/opensearch-ui/README.md#import-with-the-script),
+which also documents its options and errors. It reads the application endpoint from AWS, finds
+the data source in the workspace, signs each request with SigV4, shows the target, and asks
+before it imports. The calling role must be a workspace collaborator with **Read and write**
+or **Admin**.
 
-1. Set variables and load credentials. Copy the host and workspace ID from the browser
-   URL of the workspace, which looks like
-   `https://<app-host>/w/<workspace-id>/app/...`:
+1. Install the script in a virtual environment and sign in:
 
    ```bash
-   REGION="us-west-2"
+   BATCH_REF="main"
    PROFILE_NAME="<sso-profile>"
-   APP_HOST="<app-host>"            # host only, no https://
+
+   pip install "pds-o11y-cloudfront-batch @ git+https://github.com/NASA-PDS/o11y-cloudfront-batch.git@${BATCH_REF}"
+   aws sso login --profile "${PROFILE_NAME}"
+   ```
+
+2. Show the target without importing. Copy the workspace ID from the browser URL of the
+   workspace, which looks like `https://<app-host>/w/<workspace-id>/app/...`:
+
+   ```bash
+   APP_NAME="<application_name from the venue's opensearch-ui/terragrunt.hcl>"
    WORKSPACE_ID="<workspace-id>"
    REPO_DIR="<path-to-this-checkout>"
 
-   eval "$(aws configure export-credentials \
-     --profile "${PROFILE_NAME}" \
-     --format env)"
+   opensearch-ui-import --profile "${PROFILE_NAME}" --application-name "${APP_NAME}" \
+     --workspace-id "${WORKSPACE_ID}" --export-file "${REPO_DIR}/config/opensearch-ui/export.ndjson" \
+     --dry-run
    ```
 
-2. Find the data source ID for the domain:
+   Expect: the application host, the workspace, the data source named after the domain, and
+   the object counts of the export.
+
+3. Import. Run the same command without `--dry-run`, and answer `y` at the prompt:
 
    ```bash
-   curl --silent --show-error --fail-with-body \
-     "https://${APP_HOST}/w/${WORKSPACE_ID}/api/saved_objects/_find?type=data-source" \
-     --aws-sigv4 "aws:amz:${REGION}:opensearch" \
-     --user "${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}" \
-     --header "x-amz-security-token: ${AWS_SESSION_TOKEN}" \
-     --header "osd-xsrf: true" \
-     | jq --raw-output '.saved_objects[] | "\(.id)  \(.attributes.title)"'
+   opensearch-ui-import --profile "${PROFILE_NAME}" --application-name "${APP_NAME}" \
+     --workspace-id "${WORKSPACE_ID}" --export-file "${REPO_DIR}/config/opensearch-ui/export.ndjson"
    ```
 
-   Expect: one line per data source. Pick the one named after the domain:
-
-   ```bash
-   DATA_SOURCE_ID="<data-source-id-from-above>"
-   ```
-
-3. Import:
-
-   ```bash
-   curl --silent --show-error --fail-with-body --request POST \
-     "https://${APP_HOST}/w/${WORKSPACE_ID}/api/saved_objects/_import?overwrite=true&dataSourceId=${DATA_SOURCE_ID}" \
-     --aws-sigv4 "aws:amz:${REGION}:opensearch" \
-     --user "${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}" \
-     --header "x-amz-security-token: ${AWS_SESSION_TOKEN}" \
-     --header "osd-xsrf: true" \
-     --form "file=@${REPO_DIR}/config/opensearch-ui/export.ndjson" \
-     | jq '{success, successCount, errors}'
-   ```
-
-   Expect: `"success": true` and `"successCount": 43`. OpenSearch UI appends the data source
-   title to each imported title (for example
-   `[Realtime] CloudFront Delivery Health_<domain-name>`). The IDs stay the same, so a
-   later import with `overwrite=true` updates these objects.
+   Expect: `Imported 43 objects.` OpenSearch UI appends the data source title to each imported
+   title (for example `[Realtime] CloudFront Delivery Health_<domain-name>`). The IDs stay the
+   same, so a later import updates these objects.
 
 4. In the workspace, open **Dashboards** and choose either `[Realtime]` dashboard.
 
 **If it fails**
 
+Errors from the script, such as `HTTP 403`, are in the
+[batch troubleshooting table](https://github.com/NASA-PDS/o11y-cloudfront-batch/blob/main/config/opensearch-ui/README.md#import-with-the-script).
+After a successful import:
+
 | Symptom | Check |
 |---|---|
-| `curl: (6) Could not resolve host: https` | `APP_HOST` includes `https://`; set the host only. |
-| `401 Unauthorized` | The request was signed for the wrong region. Check that `echo "${REGION}"` prints the region in the app host. |
-| `403` | Credentials expired (re-run step 1), or the role is not a workspace collaborator with write access. |
-| `400` mentioning xsrf | The `osd-xsrf: true` header is missing. |
-| `errors` lists `missing_references` | The data source ID is wrong; re-run step 2. |
 | Panels show "Could not locate that index-pattern-field" | The mapping differs from the prerequisite above; regenerate with the right `--keyword-suffix`. |
 | Panels are empty | No documents in the time range; run `GET _cat/indices/pds-o11y-cloudfront-streaming-index-*?v` in Dev Tools. |
